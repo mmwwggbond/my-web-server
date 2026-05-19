@@ -700,7 +700,7 @@ bool http_conn::write()
 		//集中写：把两辆小推车里的货发出去
 		temp = writev(m_sockfd, m_iv, m_iv_count);
 		
-		if(temp <= 1)
+		if(temp <= -1)
 		{
 			//如果是因为缓冲区满了(EAGAIN)，那就等下一次EPOLLOUT再试
 			if(errno == EAGAIN)
@@ -720,7 +720,7 @@ bool http_conn::write()
 		//-----------------------------------------------------------------------------------------
 		//[难点：调整小推车指针]
 		//如果第一辆车(响应头)发完了
-		if(bytes_have_send >= m_iv[0].iov_len)
+		if(bytes_have_send >= m_write_idx)
 		{
 			//此时：响应头（第一辆车）已经彻底发完了
 			//1.把第一辆车清空，下次不用发它了

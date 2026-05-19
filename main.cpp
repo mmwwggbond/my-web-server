@@ -115,7 +115,7 @@ map<string,string> readConfig(const string &filename)
 
 int main(int argc, char *argv[])
 {	
-
+	addsig(SIGPIPE,SIG_IGN);
 	Log::get_instance()->init("ServerLog",8192,2000000,10000);
 
 	//判断命令行输入
@@ -363,7 +363,7 @@ int main(int argc, char *argv[])
 						
 						
 						//丢入线程池处理
-						pool.enqueue([fd, epollfd]()
+						pool.enqueue([fd]()
 						{
 							HTTP_CODE ret = users[fd].process();	//解析
 							
@@ -428,6 +428,14 @@ int main(int argc, char *argv[])
 		
 		
 	}
+	
+	//主循环结束，准备退出
+	close(epollfd);
+	close(listenfd);
+	
+	//优雅退出
+	//强制让当前内存里的日志刷入磁盘
+	Log::get_instance()->flush();
 	
 	sleep(1);
 	
