@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <vector>
 #include <csignal>
 #include "http_conn.h"
 #include "threadpool.h"
@@ -22,8 +23,8 @@
 using namespace std;
 
 const int MAX_FD = 65536; //Linux默认最大文件描述符数量
-http_conn users[MAX_FD]; //为每一个可能的fd准备一个管家对象
-client_data user_timer[MAX_FD];
+std::vector<http_conn> users(MAX_FD); //为每一个可能的fd准备一个管家对象（堆分配）
+std::vector<client_data> user_timer(MAX_FD);
 
 
 static int pipefd[2];//信号通知管道
@@ -43,9 +44,9 @@ void addsig(int sig, void(handler)(int),bool restart = true)
 {
 	struct sigaction sa;
 	memset(&sa,'\0',sizeof(sa));
-	sa.sa_handler = handler;
+	sa.sa_handler = handler;	//设置信号处理函数
 	if(restart)sa.sa_flags |= SA_RESTART;
-	sigfillset(&sa.sa_mask);
+	sigfillset(&sa.sa_mask);	//阻塞所有其他信号
 	sigaction(sig,&sa,NULL);
 }
 //定时器回调函数：当一个连接超时，需要在epoll中删除它并关闭socket
@@ -121,6 +122,7 @@ int main(int argc, char *argv[])
 	//判断命令行输入
 	if(argc != 2)
 	{
+		cerr << "Usage: " << argv[0] << " port_number" << endl;
 		LOG_ERROR("Usage: %s port_number",argv[0]);
 		return -1;
 	}
@@ -165,7 +167,7 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 	//5.创建epoll实例
-	epollfd = epoll_create(5);
+	epollfd = epoll_create1(0); //epoll_create1(0)替代过时的epoll_create
 	http_conn::m_epollfd = epollfd;   // 设置静态成员
 	if(epollfd == -1)
 	{
@@ -202,7 +204,8 @@ int main(int argc, char *argv[])
 	string db_name = config.count("databasename") ? config["databasename"] : "webdb";
 	int db_port = config.count("port") ? stoi(config["port"]) : 3306;
 	int max_conn = config.count("max_conn") ? stoi(config["max_conn"]) : 8;
-	
+	int thread_num = config.count("thread_num") ? stoi(config["thread_num"]) : 4;
+
 	//数据库连接池实例化
 	//获取单例并初始化
 	connection_pool *connPool = connection_pool::GetInstance();
@@ -211,7 +214,7 @@ int main(int argc, char *argv[])
 	http_conn::m_connPool = connPool;
 	
 	
-	ThreadPool pool(4);//创建线程池实例
+	ThreadPool pool(thread_num);//创建线程池实例（线程数从配置文件读取）
 	
 	
 	//创建管道：用于信号处理函数和主循环通信
@@ -271,10 +274,7 @@ int main(int argc, char *argv[])
 						}
 						else
 						{
-							/*
-							LOG_ERROR   "accept error"   );
-							break;
-							*/
+							
 							LOG_ERROR("accept error: %s",strerror(errno));
 							break;
 						}

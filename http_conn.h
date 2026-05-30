@@ -118,6 +118,9 @@ class http_conn
 		bool parse_request_line(char* text);
 		bool parse_headers(char* text);
 		HTTP_CODE parse_content(char* text);
+
+		//根据文件扩展名返回 MIME 类型
+		const char* get_mime_type();
 		
 		
 		
@@ -174,12 +177,14 @@ class http_conn
 		bool add_response(const char* format, ...);
 		//形参为（状态码，标题）：专门写HTTP/1.1 200 OK\r\n
 		bool add_status_line(int status, const char* title);
-		//拼通用头部(长度 + 长短连接 + 空行)
+		//拼通用头部(长度 + 长短连接 + Content-Type + 空行)
 		bool add_headers(int content_len);
-		//形参为（长度），专门写Content_Length: 1024\r\n
+		//形参为（长度），专门写Content-Length: 1024\r\n
 		bool add_content_length(int content_len);
 		//专门写Connection: keep-alive\r\n
 		bool add_linger();
+		//专门写Content-Type: text/html\r\n
+		bool add_content_type();
 		//专门写最后的那个空行\r\n（极其重要，标志着头部结束）
 		bool add_blank_line();
 };

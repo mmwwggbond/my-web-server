@@ -114,6 +114,12 @@ void Log::write_log(int level, const char *format, ...)
 			snprintf(new_log, 255, "%s%s%s.%lld", dir_name, tail, log_name, m_count / m_split_lines);
 		}
 		m_fp = fopen(new_log,"a");
+		if (m_fp == NULL)
+		{
+			// 打开新日志文件失败，回退到 stderr 防止丢失日志
+			fprintf(stderr, "Log: failed to open new log file %s, fallback to stderr\n", new_log);
+			m_fp = stderr;
+		}
 	}
 	pthread_mutex_unlock(m_mutex);
 	

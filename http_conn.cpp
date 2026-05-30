@@ -364,11 +364,17 @@ HTTP_CODE http_conn::do_request()
 		{
 			MYSQL *mysql = NULL;
 			connectionRAII mysqlcon(&mysql,m_connPool);
-			
+
+			// 转义用户输入，防止 SQL 注入
+			char escaped_name[256], escaped_password[256];
+			mysql_real_escape_string(mysql, escaped_name, name, strlen(name));
+			mysql_real_escape_string(mysql, escaped_password, password, strlen(password));
+
 			//1.先查询用户名是否已经存在
-			char sql_query[512];
-			sprintf(sql_query,"SELECT username FROM user WHERE username='%s'",name);
-			
+			char sql_query[768];
+			snprintf(sql_query, sizeof(sql_query),
+			         "SELECT username FROM user WHERE username='%s'", escaped_name);
+
 			if(mysql_query(mysql,sql_query) == 0)
 			{
 				MYSQL_RES *res = mysql_store_result(mysql);
@@ -380,12 +386,15 @@ HTTP_CODE http_conn::do_request()
 				}
 				else
 				{
-					//用户名不存在，执行插入操作
-					mysql_free_result(res);//释放上一次查询的结果集
-					
-					char sql_insert[512];
-					sprintf(sql_insert,"INSERT INTO user(username,passwd) VALUES('%s','%s')",name,password);
-					
+					//用户名不存在，释放上一次查询的结果集，执行插入操作
+					mysql_free_result(res);
+
+					char sql_insert[768];
+					// 使用 SHA2 哈希存储密码，不存明文
+					snprintf(sql_insert, sizeof(sql_insert),
+					         "INSERT INTO user(username,passwd) VALUES('%s',SHA2('%s',256))",
+					         escaped_name, escaped_password);
+
 					if(mysql_query(mysql,sql_insert) == 0)
 					{
 						//注册成功，跳转到登陆页面
@@ -407,34 +416,40 @@ HTTP_CODE http_conn::do_request()
 	if(m_method == "POST" && m_url == "/log")
 	{
 		char name[100],password[100];
-		
+
 		//从m_string中解析出用户名和密码
 		// 这里的 "user=" 和 "password=" 必须和 HTML 里的 <input name="..."> 一致
-		if (sscanf(m_string, "user=%99[^&]&password=%99s", name, password) == 2) 
+		if (sscanf(m_string, "user=%99[^&]&password=%99s", name, password) == 2)
 		{
-			
+
 			// 初始化 MySQL 句柄
 			MYSQL *mysql = NULL;
-			
+
 			//RAII自动获取连接
 			connectionRAII mysqlcon(&mysql,m_connPool);
-			
-			if (mysql == NULL) 
+
+			if (mysql == NULL)
 			{
                 		printf("!!! 致命错误 !!! 从连接池拿到的 mysql 指针是空的！\n");
 				return INTERNAL_ERROR;
 			}
-			
-			//构造SQL语句
-			char sql[512];
-			sprintf(sql,"SELECT username FROM user WHERE username='%s' AND passwd='%s'",name,password);
-					
-			
+
+			// 转义用户输入，防止 SQL 注入
+			char escaped_name[256], escaped_password[256];
+			mysql_real_escape_string(mysql, escaped_name, name, strlen(name));
+			mysql_real_escape_string(mysql, escaped_password, password, strlen(password));
+
+			//构造SQL语句，使用 SHA2 哈希比对密码
+			char sql[768];
+			snprintf(sql, sizeof(sql),
+			         "SELECT username FROM user WHERE username='%s' AND passwd=SHA2('%s',256)",
+			         escaped_name, escaped_password);
+
 			//执行查询
 			if(mysql_query(mysql,sql) == 0)
 			{
-			
-			
+
+
 				MYSQL_RES *res = mysql_store_result(mysql);
 				if(res != NULL)
 				{
@@ -442,10 +457,10 @@ HTTP_CODE http_conn::do_request()
 					else m_url = "/logError";
 					mysql_free_result(res);
 				}
-				
+
 			}
 			//块结束时，mysqlcon析构，自动归还连接给m_connPool
-			
+
 		}
 
 	}
@@ -651,10 +666,10 @@ bool http_conn::add_status_line(int status, const char* title)
 }
 
 
-//拼通用头部(长度 + 长短连接 + 空行)
+//拼通用头部(长度 + 长短连接 + Content-Type + 空行)
 bool http_conn::add_headers(int content_len)
 {
-	return add_content_length(content_len) && add_linger() && add_blank_line();
+	return add_content_length(content_len) && add_linger() && add_content_type() && add_blank_line();
 }
 
 
@@ -676,6 +691,47 @@ bool http_conn::add_linger()
 bool http_conn::add_blank_line()
 {
 	return add_response("%s", "\r\n");
+}
+
+//根据文件后缀名返回对应的 MIME 类型
+const char* http_conn::get_mime_type()
+{
+	const char* filename = m_real_file;
+	const char* dot = strrchr(filename, '.');
+	if (!dot || dot == filename) return "application/octet-stream";
+
+	if (strcasecmp(dot, ".html") == 0 || strcasecmp(dot, ".htm") == 0)
+		return "text/html; charset=utf-8";
+	if (strcasecmp(dot, ".css") == 0)
+		return "text/css; charset=utf-8";
+	if (strcasecmp(dot, ".js") == 0)
+		return "application/javascript; charset=utf-8";
+	if (strcasecmp(dot, ".json") == 0)
+		return "application/json; charset=utf-8";
+	if (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0)
+		return "image/jpeg";
+	if (strcasecmp(dot, ".png") == 0)
+		return "image/png";
+	if (strcasecmp(dot, ".gif") == 0)
+		return "image/gif";
+	if (strcasecmp(dot, ".ico") == 0)
+		return "image/x-icon";
+	if (strcasecmp(dot, ".svg") == 0)
+		return "image/svg+xml";
+	if (strcasecmp(dot, ".txt") == 0)
+		return "text/plain; charset=utf-8";
+	if (strcasecmp(dot, ".xml") == 0)
+		return "application/xml; charset=utf-8";
+	if (strcasecmp(dot, ".pdf") == 0)
+		return "application/pdf";
+
+	return "application/octet-stream";
+}
+
+//专门写Content-Type响应头
+bool http_conn::add_content_type()
+{
+	return add_response("Content-Type: %s\r\n", get_mime_type());
 }
 
 

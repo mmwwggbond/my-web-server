@@ -79,7 +79,7 @@ void sort_timer_lst::del_timer(util_timer *timer)
 	}
 	if(timer == tail)
 	{
-		tail = tail->next;
+		tail = tail->prev;
 		tail->next = NULL;
 		delete timer;
 		return;
